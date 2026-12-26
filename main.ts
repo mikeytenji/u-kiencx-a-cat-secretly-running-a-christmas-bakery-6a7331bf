@@ -37,6 +37,23 @@ function validatePngImage(bytes: Buffer): void {
   const ihdrType = bytes.toString("ascii", 12, 16);
   if (ihdrType !== "IHDR") fail("entry.png first chunk is " + ihdrType + ", expected IHDR");
   checkDimensions(bytes.readUInt32BE(16), bytes.readUInt32BE(20), "PNG");
+  // IHDR bit depth (byte 24) and color type (byte 25) must be a pair the
+  // PNG spec allows, so a header with impossible pixel format is refused.
+  const bitDepth = bytes[24];
+  const colorType = bytes[25];
+  const allowedDepths: Record<number, number[]> = {
+    0: [1, 2, 4, 8, 16],
+    2: [8, 16],
+    3: [1, 2, 4, 8],
+    4: [8, 16],
+    6: [8, 16],
+  };
+  if (!allowedDepths[colorType] || !allowedDepths[colorType].includes(bitDepth)) {
+    fail(
+      "entry.png PNG IHDR declares bit depth " + bitDepth +
+        " with color type " + colorType + ", not a valid PNG pixel format"
+    );
+  }
   // A whole PNG ends with the 12-byte IEND chunk; refuse a truncated file
   // even when its header and dimensions look right.
   const trailer = bytes.toString("ascii", bytes.length - 8, bytes.length - 4);
@@ -70,10 +87,17 @@ function validateJpegImage(bytes: Buffer): void {
       marker >= 0xc0 && marker <= 0xcf &&
       marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
     if (isFrame) {
-      if (segmentLength < 7) fail("entry.png JPEG frame segment is too short");
+      if (segmentLength < 8) fail("entry.png JPEG frame segment is too short");
       const height = bytes.readUInt16BE(offset + 5);
       const width = bytes.readUInt16BE(offset + 7);
       checkDimensions(width, height, "JPEG");
+      const components = bytes[offset + 9];
+      if (components !== 1 && components !== 3 && components !== 4) {
+        fail(
+          "entry.png JPEG frame declares " + components +
+            " components, expected 1, 3, or 4"
+        );
+      }
       foundFrame = true;
     }
     if (marker === 0xda) break;
